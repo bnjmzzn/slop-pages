@@ -1,0 +1,102 @@
+<!DOCTYPE html><meta charset="utf-8">
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.9/dist/cdn.min.js"></script>
+<style type="text/tailwindcss">
+:root{color-scheme:dark}
+body{@apply bg-neutral-950 text-neutral-200 p-4}
+.in{@apply w-full rounded-md bg-neutral-900 border border-neutral-700 px-3 py-2}
+.btn{@apply w-full rounded-md bg-neutral-800 hover:bg-neutral-700 px-3 py-2}
+</style>
+<div x-data="app()" class="max-w-3xl mx-auto space-y-3">
+<input type="file" accept="image/*" multiple class="in" x-ref="files">
+<div class="grid grid-cols-2 gap-2">
+<select class="in" x-model="preset" @change="pick()">
+<option value="">Preset</option>
+<template x-for="([name,width,height],i) in presets"><option :value="i" x-text="`${name} (${width}x${height})`"></option></template>
+</select>
+<select class="in" x-model="ratio" @change="sync('w')">
+<option value="">Ratio: free</option>
+<template x-for="item in ratios"><option x-text="item"></option></template>
+</select>
+<input type="number" min="1" class="in" placeholder="Width" x-model.number="w" @input="sync('w')">
+<input type="number" min="1" class="in" placeholder="Height" x-model.number="h" @input="sync('h')">
+<select class="in" x-model="fit"><option value="stretch">Stretch</option><option value="center">Centered</option></select>
+<select class="in" x-model="type"><option value="image/png">PNG</option><option value="image/jpeg">JPEG</option></select>
+<button class="btn" @click="run()">Resize</button>
+<button class="btn" @click="all()">Download all</button>
+</div>
+<p x-text="status"></p>
+<div class="grid grid-cols-3 gap-3" x-ref="out">
+<template x-for="item in items" :key="item.url">
+<a class="block truncate" :href="item.url" :download="item.name"><img class="w-full bg-neutral-800" :src="item.url"><span x-text="item.name"></span></a>
+</template>
+</div>
+</div>
+<script>
+function load(file){
+return new Promise(done=>{
+const img=new Image(),url=URL.createObjectURL(file);
+const end=result=>{
+URL.revokeObjectURL(url);
+done(result);
+};
+img.onload=()=>end(img);
+img.onerror=()=>end(null);
+img.src=url;
+});
+}
+function app(){
+return {
+presets:[["HD 720p",1280,720],["Full HD 1080p",1920,1080],["4K UHD",3840,2160],["Instagram post",1080,1080],["Instagram portrait",1080,1350],["Story / Reels / TikTok",1080,1920],["OG / link preview",1200,630],["Facebook cover",820,312],["X header",1500,500],["LinkedIn banner",1584,396],["Icon 512",512,512]],
+ratios:["1:1","4:3","3:2","16:9","9:16","21:9"],
+preset:"",ratio:"",w:1080,h:1080,fit:"stretch",type:"image/png",items:[],status:"",
+pick(){
+if(this.preset==="")return;
+[,this.w,this.h]=this.presets[this.preset];
+this.ratio="";
+},
+sync(from){
+if(!this.ratio)return;
+const [x,y]=this.ratio.split(":");
+if(from==="w")this.h=Math.round(this.w*y/x);
+else this.w=Math.round(this.h*x/y);
+},
+async run(){
+const {w,h,fit,type}=this;
+if(!(w>=1&&h>=1)){
+this.status="Width and height must be at least 1.";
+return;
+}
+this.status="";
+for(const item of this.items)URL.revokeObjectURL(item.url);
+this.items=[];
+for(const file of this.$refs.files.files){
+const img=await load(file);
+if(!img)continue;
+const cv=Object.assign(document.createElement("canvas"),{width:w,height:h});
+const ctx=cv.getContext("2d");
+if(type==="image/jpeg"){
+ctx.fillStyle="#ffffff";
+ctx.fillRect(0,0,w,h);
+}
+let dw=w,dh=h;
+if(fit==="center"){
+const scale=Math.min(w/img.width,h/img.height);
+dw=img.width*scale;
+dh=img.height*scale;
+}
+ctx.drawImage(img,(w-dw)/2,(h-dh)/2,dw,dh);
+const blob=await new Promise(done=>cv.toBlob(done,type,0.92));
+const ext=type==="image/jpeg"?"jpg":"png";
+this.items.push({url:URL.createObjectURL(blob),name:`${file.name.replace(/\.[^.]+$/,"")}_${w}x${h}.${ext}`});
+}
+},
+async all(){
+for(const link of this.$refs.out.querySelectorAll("a")){
+link.click();
+await new Promise(done=>setTimeout(done,250));
+}
+}
+};
+}
+</script>

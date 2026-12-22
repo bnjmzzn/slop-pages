@@ -1,0 +1,261 @@
+<!DOCTYPE html><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script src="https://cdn.jsdelivr.net/npm/astronomy-engine@2.1.19/astronomy.browser.min.js"></script>
+<style>
+:root{color-scheme:dark}
+body{background:#0c0c0d;color:#d4d4d8}
+</style>
+<script>
+const CYCLE=90, FALL_ASLEEP=15, WINDOW=15, MAX_CYCLES=6, MAX_SLEEP=12*60;
+const MONTHS=["January","February","March","April","May","June","July",
+"August","September","October","November","December"];
+const PHASES=["New Moon","First Quarter","Full Moon","Last Quarter"];
+const BETWEEN=["Waxing Crescent","Waxing Gibbous","Waning Gibbous","Waning Crescent"];
+const pad=value=>String(value).padStart(2,"0");
+const duration=mins=>Math.floor(mins/60)+"h "+pad(mins%60)+"m";
+const toMins=text=>{
+const [hours,mins]=text.split(":").map(Number);
+return hours*60+mins;
+};
+function moonImage(angle,size){
+const canvas=document.createElement("canvas");
+canvas.width=canvas.height=size;
+const ctx=canvas.getContext("2d");
+const mid=size/2, radius=mid-1;
+ctx.fillStyle="#3f3f46";
+ctx.beginPath();
+ctx.arc(mid,mid,radius,0,Math.PI*2);
+ctx.fill();
+if(angle>180){
+ctx.translate(size,0);
+ctx.scale(-1,1);
+}
+const cos=Math.cos(angle*Math.PI/180);
+ctx.fillStyle="#f4e8c1";
+ctx.beginPath();
+ctx.arc(mid,mid,radius,-Math.PI/2,Math.PI/2);
+ctx.ellipse(mid,mid,radius*Math.abs(cos),radius,0,Math.PI/2,-Math.PI/2,cos>0);
+ctx.fill();
+return canvas.toDataURL();
+}
+function moonInfo(date,size){
+const angle=Astronomy.MoonPhase(date);
+const start=new Date(date.getFullYear(),date.getMonth(),date.getDate());
+const end=new Date(date.getFullYear(),date.getMonth(),date.getDate()+1);
+const first=Math.floor(Astronomy.MoonPhase(start)/90);
+const last=Math.floor(Astronomy.MoonPhase(end)/90);
+const name=first!==last?PHASES[last%4]:BETWEEN[Math.floor(angle/90)%4];
+const lit=Math.round(Astronomy.Illumination("Moon",date).phase_fraction*100);
+return {key:date.toDateString(),day:date.getDate(),name,lit,
+label:date.toLocaleDateString([],{day:"numeric",month:"long"}),
+image:moonImage(angle,size)};
+}
+function app(){
+const start=new Date();
+return {
+now:start, stamp:"", today:{}, military:false, picked:null,
+year:start.getFullYear(), month:start.getMonth(),
+bed:pad(start.getHours())+":"+pad(start.getMinutes()), wake:"",
+init(){
+this.refresh();
+setInterval(()=>{
+this.now=new Date();
+this.refresh();
+},1000);
+},
+refresh(){
+const stamp=this.now.toDateString()+this.now.getHours()+":"+this.now.getMinutes();
+if(stamp===this.stamp){
+return;
+}
+this.stamp=stamp;
+this.today=moonInfo(this.now,384);
+},
+clock(total){
+const mins=((total%1440)+1440)%1440;
+const hours=Math.floor(mins/60);
+if(this.military){
+return pad(hours)+":"+pad(mins%60);
+}
+return (hours%12||12)+":"+pad(mins%60)+(hours<12?" AM":" PM");
+},
+get cells(){
+const blanks=(new Date(this.year,this.month,1).getDay()+6)%7;
+const count=new Date(this.year,this.month+1,0).getDate();
+const cells=Array(blanks).fill(null);
+for(let day=1;day<=count;day++){
+cells.push(moonInfo(new Date(this.year,this.month,day,12),64));
+}
+return cells;
+},
+get backward(){
+return !this.bed&&!!this.wake;
+},
+get span(){
+return (toMins(this.wake)-toMins(this.bed)+1440)%1440;
+},
+get asleep(){
+return this.span-FALL_ASLEEP;
+},
+get error(){
+if(!this.bed&&!this.wake){
+return "Pick a sleep time, a wake time, or both.";
+}
+if(!this.bed||!this.wake){
+return "";
+}
+if(this.span===0){
+return "Both times are the same. Check AM and PM.";
+}
+if(this.asleep<=0){
+return "That leaves no time to fall asleep.";
+}
+if(this.asleep>MAX_SLEEP){
+return duration(this.asleep)+" of sleep is a lot. Check AM and PM.";
+}
+return "";
+},
+get summary(){
+if(!this.bed||!this.wake||this.error){
+return null;
+}
+const asleep=this.asleep;
+const nearest=Math.round(asleep/CYCLE);
+const good=nearest>=1&&Math.abs(asleep-nearest*CYCLE)<=WINDOW;
+return {total:duration(asleep),cycles:Math.floor(asleep/CYCLE),good};
+},
+get rows(){
+if(this.error){
+return [];
+}
+const backward=this.backward;
+const at=mins=>backward
+?toMins(this.wake)-FALL_ASLEEP-mins
+:toMins(this.bed)+FALL_ASLEEP+mins;
+const rows=[];
+for(let cycle=1;cycle<=MAX_CYCLES;cycle++){
+const end=cycle*CYCLE;
+const edges=[at(end-WINDOW),at(end+WINDOW)];
+if(backward){
+edges.reverse();
+}
+rows.push({cycle,time:this.clock(at(end)),total:duration(end),
+range:this.clock(edges[0])+" to "+this.clock(edges[1])});
+}
+return backward?rows.reverse():rows;
+}
+};
+}
+</script>
+<script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.9/dist/cdn.min.js"></script>
+<div x-data="app()" class="max-w-md mx-auto p-4 space-y-4 font-sans font-medium text-base">
+<header class="text-center py-4 space-y-2">
+<div class="text-5xl font-bold text-zinc-100 tabular-nums"
+x-text="now.toLocaleTimeString('en-US',{hourCycle:military?'h23':'h12'})"></div>
+<div class="text-lg text-zinc-400"
+x-text="now.toLocaleDateString([],{dateStyle:'full'})"></div>
+<button @click="military=!military" aria-label="Switch time format"
+class="inline-flex items-center gap-2 h-11 px-4 rounded-full bg-zinc-800">
+<svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2">
+<circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path>
+</svg>
+<span x-text="military?'24h':'12h'"></span>
+</button>
+</header>
+<section class="flex flex-col items-center gap-2 py-4">
+<img :src="today.image" class="w-48 h-48" alt="Current moon">
+<div class="text-5xl font-bold text-zinc-100" x-text="today.lit+'%'"></div>
+<div class="text-xl text-zinc-400" x-text="today.name"></div>
+</section>
+<section class="bg-zinc-900 rounded-3xl p-4 space-y-4">
+<h2 class="text-2xl font-bold text-zinc-100 text-center">Sleep</h2>
+<div class="grid grid-cols-2 gap-3">
+<template x-for="field in [['bed','Sleep at'],['wake','Wake at']]" :key="field[0]">
+<div class="min-w-0">
+<div class="flex items-center justify-between">
+<span class="text-zinc-400" x-text="field[1]"></span>
+<button @click="$data[field[0]]=''" :aria-label="'Clear '+field[1]"
+class="w-11 h-11 grid place-items-center text-zinc-400">
+<svg viewBox="0 0 24 24" class="w-5 h-5" stroke="currentColor" stroke-width="2.5">
+<path d="M6 6l12 12M18 6L6 18"></path>
+</svg>
+</button>
+</div>
+<input type="time" x-model="$data[field[0]]" :aria-label="field[1]"
+class="w-full h-14 bg-zinc-800 rounded-2xl px-3 text-xl font-bold">
+</div>
+</template>
+</div>
+<p x-show="error" x-text="error" class="text-center text-amber-300"></p>
+<template x-if="summary">
+<div class="grid grid-cols-3 gap-2 text-center">
+<div class="bg-zinc-800 rounded-2xl py-3">
+<div class="text-2xl font-bold text-zinc-100" x-text="summary.total"></div>
+<div class="text-sm text-zinc-400">sleep</div>
+</div>
+<div class="bg-zinc-800 rounded-2xl py-3">
+<div class="text-2xl font-bold text-zinc-100" x-text="summary.cycles"></div>
+<div class="text-sm text-zinc-400">cycles</div>
+</div>
+<div class="bg-zinc-800 rounded-2xl py-3">
+<div class="text-2xl font-bold" :class="summary.good?'text-emerald-300':'text-rose-300'"
+x-text="summary.good?'Good':'Bad'"></div>
+<div class="text-sm text-zinc-400">wake up</div>
+</div>
+</div>
+</template>
+<div x-show="rows.length" class="space-y-2">
+<div class="text-center text-zinc-400" x-text="backward?'Go to bed at':'Wake up at'"></div>
+<template x-for="row in rows" :key="row.cycle">
+<div class="flex items-center justify-between bg-zinc-800 rounded-2xl px-4 py-3">
+<div>
+<div class="text-2xl font-bold text-emerald-300" x-text="row.time"></div>
+<div class="text-sm text-zinc-400" x-text="row.range"></div>
+</div>
+<div class="text-right">
+<div class="text-lg font-bold text-zinc-100" x-text="row.total"></div>
+<div class="text-sm text-zinc-400"
+x-text="row.cycle+(row.cycle===1?' cycle':' cycles')"></div>
+</div>
+</div>
+</template>
+</div>
+</section>
+<section class="bg-zinc-900 rounded-3xl p-3 space-y-3">
+<div class="grid grid-cols-2 gap-2">
+<select x-model.number="month" @change="picked=null" aria-label="Month"
+class="h-12 bg-zinc-800 rounded-2xl px-3">
+<template x-for="(name,index) in MONTHS" :key="name">
+<option :value="index" x-text="name" :selected="index===month"></option>
+</template>
+</select>
+<select x-model.number="year" @change="picked=null" aria-label="Year"
+class="h-12 bg-zinc-800 rounded-2xl px-3">
+<template x-for="index in 151" :key="index">
+<option :value="1949+index" x-text="1949+index"
+:selected="1949+index===year"></option>
+</template>
+</select>
+</div>
+<div class="grid grid-cols-7 gap-1 text-center text-sm">
+<template x-for="name in ['Mo','Tu','We','Th','Fr','Sa','Su']">
+<div class="text-zinc-400" x-text="name"></div>
+</template>
+<template x-for="(cell,index) in cells" :key="year+'-'+month+'-'+index">
+<div class="aspect-square">
+<template x-if="cell">
+<button @click="picked=cell" :aria-label="cell.label+', '+cell.name"
+class="w-full h-full flex flex-col items-center justify-center gap-0.5 rounded-xl bg-zinc-800"
+:class="cell.key===now.toDateString()&&'ring-2 ring-amber-200'">
+<span x-text="cell.day"></span>
+<img :src="cell.image" class="w-5 h-5" alt="">
+</button>
+</template>
+</div>
+</template>
+</div>
+<p class="text-center text-zinc-100 min-h-[1.5rem]"
+x-text="picked?picked.label+': '+picked.name+', '+picked.lit+'%':'Tap a day for details'"></p>
+</section>
+</div>

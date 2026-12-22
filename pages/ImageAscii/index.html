@@ -1,0 +1,215 @@
+<!DOCTYPE html><meta charset="utf-8">
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.9/dist/cdn.min.js"></script>
+<style type="text/tailwindcss">
+:root{color-scheme:dark}
+[x-cloak]{display:none!important}
+body{@apply bg-neutral-950 text-neutral-200}
+h2{@apply font-semibold text-lg pt-3 border-t border-neutral-800}
+label{@apply block}
+.in{@apply block w-full mt-1 rounded-md bg-neutral-900 border border-neutral-700 px-3 py-2}
+.btn{@apply block w-full rounded-md bg-neutral-800 hover:bg-neutral-700 px-3 py-2 text-center cursor-pointer disabled:opacity-50}
+</style>
+<div x-data="app()" class="flex h-screen" @dragover.window.prevent @drop.window.prevent="drop($event)" @paste.window="paste($event)">
+<aside class="w-80 shrink-0 overflow-y-auto p-4 space-y-3 border-r border-neutral-800">
+<label class="btn">Choose image<input type="file" accept="image/*" class="hidden" @change="load($event.target.files[0]);$event.target.value=''"></label>
+<p class="text-neutral-400">Or drop or paste an image.</p>
+<h2>Image</h2>
+<label>Columns<input type="number" min="10" max="2000" class="in" x-model.number="c.columns"></label>
+<template x-for="[key,name,min,max] in sliders">
+<label><span class="flex justify-between"><span x-text="name"></span><span x-text="c[key]"></span></span>
+<input type="range" step="0.01" class="w-full" :min="min" :max="max" x-init="$nextTick(()=>$el.value=c[key])" x-effect="$el.value=c[key]" @input="c[key]=+$el.value"></label>
+</template>
+<label><input type="checkbox" x-model="c.invert"> Invert</label>
+<h2>Characters</h2>
+<label>Shade (dark to light)<input class="in font-mono" spellcheck="false" x-model="c.shade"></label>
+<label><input type="checkbox" x-model="c.reverse"> Reverse shade</label>
+<label>Font<input class="in" list="fonts" spellcheck="false" x-model="c.font"></label>
+<datalist id="fonts"><option value="Consolas"><option value="Courier New"><option value="Lucida Console"><option value="Cascadia Mono"><option value="Cascadia Code"><option value="Fira Code"><option value="JetBrains Mono"><option value="DejaVu Sans Mono"><option value="Menlo"><option value="monospace"></datalist>
+<label>Font size (px, sharpness)<input type="number" min="4" max="200" class="in" x-model.number="c.fontSize"></label>
+<label>Letter spacing (px)<input type="number" step="0.5" class="in" x-model.number="c.letterSpacing"></label>
+<label>Line spacing (px)<input type="number" step="0.5" class="in" x-model.number="c.lineSpacing"></label>
+<h2>Color</h2>
+<label>Mode<select class="in" x-model="c.colorMode"><option value="mono">Mono</option><option value="color">Per character color</option></select></label>
+<label>Text color (mono only)<input type="color" class="w-full h-10" x-model="c.textColor"></label>
+<label>Background color<input type="color" class="w-full h-10" x-model="c.bgColor"></label>
+<h2>Output</h2>
+<p class="font-mono" x-text="info"></p>
+<p x-cloak x-show="big" class="text-red-400">Output exceeds 8000 px on a side. Lower columns, font size or spacing.</p>
+<button class="btn" :disabled="big" @click="save()">Download PNG</button>
+<label class="btn">Load config from PNG<input type="file" accept="image/png" class="hidden" @change="loadConfig($event.target.files[0]);$event.target.value=''"></label>
+<p class="text-neutral-400" x-text="status"></p>
+</aside>
+<main class="flex-1 overflow-auto p-4 flex flex-col items-center">
+<p x-show="!has" class="text-neutral-500 mt-32">Drop, paste or choose an image</p>
+<canvas x-ref="view" x-cloak x-show="has" class="max-w-full h-auto"></canvas>
+</main>
+</div>
+<script>
+let img,cache,timer;
+const KEY="ascii-config",enc=new TextEncoder(),dec=new TextDecoder();
+const meter=document.createElement("canvas").getContext("2d");
+const table=Array.from({length:256},(_,n)=>{
+for(let i=0;i<8;i++)n=n&1?0xedb88320^(n>>>1):n>>>1;
+return n>>>0;
+});
+function crc(bytes){
+let sum=0xffffffff;
+for(const byte of bytes)sum=table[(sum^byte)&255]^(sum>>>8);
+return (sum^0xffffffff)>>>0;
+}
+function embed(bytes,config){
+const text=enc.encode(JSON.stringify({version:1,...config}));
+const data=new Uint8Array(KEY.length+5+text.length);
+data.set(enc.encode(KEY));
+data.set(text,KEY.length+5);
+const chunk=new Uint8Array(12+data.length),view=new DataView(chunk.buffer);
+view.setUint32(0,data.length);
+chunk.set(enc.encode("iTXt"),4);
+chunk.set(data,8);
+view.setUint32(8+data.length,crc(chunk.subarray(4,8+data.length)));
+return new Blob([bytes.subarray(0,33),chunk,bytes.subarray(33)],{type:"image/png"});
+}
+function extract(bytes){
+const view=new DataView(bytes.buffer);
+for(let at=8;at+12<=bytes.length;){
+const size=view.getUint32(at);
+const data=bytes.subarray(at+8,at+8+size);
+const end=data.indexOf(0);
+if(dec.decode(bytes.subarray(at+4,at+8))==="iTXt"&&dec.decode(data.subarray(0,end))===KEY){
+let pos=data.indexOf(0,end+3)+1;
+pos=data.indexOf(0,pos)+1;
+return JSON.parse(dec.decode(data.subarray(pos)));
+}
+at+=12+size;
+}
+}
+function layout(c){
+meter.font=`${c.fontSize}px ${c.font}`;
+const cw=Math.max(1,meter.measureText("M").width+c.letterSpacing);
+const ch=Math.max(1,c.fontSize+c.lineSpacing);
+const rows=Math.max(1,Math.round(c.columns*img.height/img.width*cw/ch));
+const width=Math.round(c.columns*cw),height=Math.round(rows*ch);
+return {cw,ch,rows,width,height,big:width>8000||height>8000};
+}
+function canvasOf(width,height){
+return Object.assign(document.createElement("canvas"),{width,height});
+}
+function sample(cols,rows,bg){
+const id=`${cols}x${rows}:${bg}`;
+if(cache?.id===id)return cache.data;
+let src=img;
+while(src.width/2>=cols&&src.height/2>=rows){
+const half=canvasOf(Math.floor(src.width/2),Math.floor(src.height/2));
+const ctx=half.getContext("2d");
+ctx.imageSmoothingQuality="high";
+ctx.drawImage(src,0,0,half.width,half.height);
+src=half;
+}
+const ctx=canvasOf(cols,rows).getContext("2d",{willReadFrequently:true});
+ctx.imageSmoothingQuality="high";
+ctx.fillStyle=bg;
+ctx.fillRect(0,0,cols,rows);
+ctx.drawImage(src,0,0,cols,rows);
+const data=ctx.getImageData(0,0,cols,rows).data;
+cache={id,data};
+return data;
+}
+function draw(cv,c,box,scale){
+cv.width=Math.max(1,Math.round(box.width*scale));
+cv.height=Math.max(1,Math.round(box.height*scale));
+const ctx=cv.getContext("2d");
+ctx.fillStyle=c.bgColor;
+ctx.fillRect(0,0,cv.width,cv.height);
+ctx.font=`${c.fontSize*scale}px ${c.font}`;
+ctx.textBaseline="top";
+ctx.fillStyle=c.textColor;
+const px=sample(c.columns,box.rows,c.bgColor);
+const shade=Array.from(c.shade||" ");
+if(c.reverse)shade.reverse();
+for(let row=0;row<box.rows;row++){
+for(let col=0;col<c.columns;col++){
+const i=(row*c.columns+col)*4,r=px[i],g=px[i+1],b=px[i+2];
+let val=(0.2126*r+0.7152*g+0.0722*b)/255+c.brightness;
+val=Math.min(1,Math.max(0,(val-0.5)*c.contrast+0.5))**c.gamma;
+if(c.invert)val=1-val;
+const char=shade[Math.round(val*(shade.length-1))];
+if(char===" ")continue;
+if(c.colorMode==="color")ctx.fillStyle=`rgb(${r},${g},${b})`;
+ctx.fillText(char,(col*box.cw+c.letterSpacing/2)*scale,(row*box.ch+c.lineSpacing/2)*scale);
+}
+}
+}
+function app(){
+return {
+c:{columns:160,brightness:0,contrast:1,gamma:1,invert:false,shade:" .:-=+*#%@",reverse:false,font:"Consolas, 'Courier New', monospace",fontSize:16,letterSpacing:0,lineSpacing:0,colorMode:"mono",textColor:"#ffffff",bgColor:"#000000"},
+sliders:[["brightness","Brightness",-1,1],["contrast","Contrast",0,3],["gamma","Gamma",0.2,3]],
+has:false,big:false,info:"No image",status:"",
+init(){
+this.$watch("c",()=>this.queue());
+},
+queue(){
+clearTimeout(timer);
+timer=setTimeout(()=>this.render(),150);
+},
+render(){
+if(!img)return;
+const c={...this.c},box=layout(c);
+draw(this.$refs.view,c,box,Math.min(1,1000/box.width));
+this.info=`${box.width} x ${box.height} px, ${c.columns} x ${box.rows} cells`;
+this.big=box.big;
+},
+async load(file){
+if(!file)return;
+try{
+img=await createImageBitmap(file);
+}catch{
+this.status="Could not read that image.";
+return;
+}
+cache=null;
+this.has=true;
+this.status="";
+this.queue();
+},
+drop(event){
+const file=event.dataTransfer.files[0];
+if(file?.type.startsWith("image/"))this.load(file);
+},
+paste(event){
+const item=[...event.clipboardData.items].find(it=>it.type.startsWith("image/"));
+if(item)this.load(item.getAsFile());
+},
+async loadConfig(file){
+if(!file)return;
+try{
+const saved=extract(new Uint8Array(await file.arrayBuffer()));
+if(!saved){
+this.status="No config found in that PNG.";
+return;
+}
+for(const key in this.c){
+if(key in saved)this.c[key]=saved[key];
+}
+this.status="Config loaded.";
+}catch{
+this.status="Could not read config from that file.";
+}
+},
+async save(){
+if(!img)return;
+const c={...this.c},box=layout(c);
+if(box.big)return;
+this.status="Rendering full size...";
+await new Promise(done=>setTimeout(done,20));
+const cv=document.createElement("canvas");
+draw(cv,c,box,1);
+const blob=await new Promise(done=>cv.toBlob(done,"image/png"));
+const url=URL.createObjectURL(embed(new Uint8Array(await blob.arrayBuffer()),c));
+Object.assign(document.createElement("a"),{href:url,download:"ascii-art.png"}).click();
+URL.revokeObjectURL(url);
+this.status="Saved with config metadata.";
+}
+};
+}
+</script>

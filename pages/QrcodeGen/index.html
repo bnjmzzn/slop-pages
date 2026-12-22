@@ -1,0 +1,81 @@
+<!DOCTYPE html><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+<script>
+qrcode.stringToBytes=qrcode.stringToBytesFuncs["UTF-8"];
+function app(){
+return{
+text:"",split:true,size:"8",level:"M",items:[],counter:"",over:false,
+render(){
+const max={L:2953,M:2331,Q:1663,H:1273}[this.level];
+const scale=Math.min(20,Math.max(1,parseInt(this.size)||8));
+const list=(this.split?this.text.split("\n"):[this.text]).filter(part=>part.trim());
+const lengths=list.map(part=>new TextEncoder().encode(part).length);
+const longest=Math.max(0,...lengths);
+this.over=longest>max;
+this.counter=`${list.length} ${list.length===1?"code":"codes"} | ${this.split?"longest: ":""}${longest} / ${max} bytes`;
+this.items=list.map(part=>this.make(part,scale,this.level));
+},
+make(text,scale,level){
+let qr;
+try{
+qr=qrcode(0,level);
+qr.addData(text,"Byte");
+qr.make();
+}catch(error){
+return{text,url:""};
+}
+const count=qr.getModuleCount();
+const canvas=document.createElement("canvas");
+canvas.width=canvas.height=(count+8)*scale;
+const ctx=canvas.getContext("2d");
+ctx.fillStyle="#fff";
+ctx.fillRect(0,0,canvas.width,canvas.height);
+ctx.fillStyle="#000";
+for(let row=0;row<count;row++){
+for(let col=0;col<count;col++){
+if(qr.isDark(row,col))ctx.fillRect((col+4)*scale,(row+4)*scale,scale,scale);
+}
+}
+return{text,url:canvas.toDataURL("image/png"),width:canvas.width};
+}
+}
+}
+</script>
+<script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.9/dist/cdn.min.js"></script>
+<style>
+body{background:#18181b;color:#f4f4f5;color-scheme:dark;font-family:system-ui,sans-serif}
+img{image-rendering:pixelated}
+</style>
+<div x-data="app()" x-effect="render()" class="flex flex-col items-center gap-4 p-4 text-center">
+<h1 class="text-3xl font-bold">QR Generator</h1>
+<button @click="split=!split" class="px-4 py-2 rounded border"
+:class="split?'bg-blue-600 border-blue-600':'bg-zinc-800 border-zinc-600'"
+x-text="'Separate lines: '+(split?'ON':'OFF')"></button>
+<textarea x-model="text" rows="6" placeholder="Type or paste text"
+class="w-full max-w-xl p-3 rounded bg-zinc-800 border border-zinc-600"></textarea>
+<div x-text="counter" :class="over&&'text-red-400'"></div>
+<div class="flex flex-wrap justify-center gap-4">
+<label>Pixel size
+<input x-model="size" inputmode="numeric" class="w-16 p-2 rounded bg-zinc-800 border border-zinc-600 text-center">
+</label>
+<label>Correction
+<select x-model="level" class="p-2 rounded bg-zinc-800 border border-zinc-600">
+<option>L</option><option>M</option><option>Q</option><option>H</option>
+</select>
+</label>
+</div>
+<div class="flex flex-wrap justify-center items-start gap-4 w-full">
+<template x-for="(item,index) in items">
+<div class="flex flex-col items-center gap-2 p-3 min-w-[12rem] max-w-full rounded border border-zinc-700">
+<template x-if="item.url">
+<img :src="item.url" :width="item.width" @click="alert(item.text)" class="max-w-full h-auto cursor-pointer" alt="QR code">
+</template>
+<div x-show="!item.url" class="text-red-400">Too long</div>
+<div class="w-0 min-w-full truncate" x-text="(index+1)+'. '+item.text" @click="alert(item.text)"></div>
+<a x-show="item.url" :href="item.url" :download="'qr-'+(index+1)+'.png'" class="px-4 py-2 rounded bg-blue-600">PNG</a>
+</div>
+</template>
+</div>
+</div>
