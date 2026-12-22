@@ -1,0 +1,29 @@
+---
+---
+<!DOCTYPE html><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap">
+<style>body{font-family:Inter,system-ui,sans-serif;color-scheme:dark}</style>
+<main class="max-w-4xl mx-auto px-5 py-12 text-zinc-100">
+<h1 class="text-3xl font-bold flex items-center gap-3">
+<i class="bi bi-boxes text-indigo-400"></i>slop-pages
+</h1>
+<div id="grid" class="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-3"></div>
+</main>
+<script>
+document.body.className="bg-zinc-950";
+const folders=[
+{% for file in site.static_files %}{% assign parts = file.path | split: "/" %}{% if parts.size == 4 and parts[1] == "pages" and parts[3] == "index.html" %}{{ parts[2] | jsonify }},{% endif %}{% endfor %}
+];
+const grid=document.getElementById("grid");
+folders.sort().forEach(folder=>{
+const card=document.createElement("a");
+card.href=`pages/${encodeURIComponent(folder)}/`;
+card.className="flex items-center gap-3 p-4 rounded-xl border border-zinc-800 bg-zinc-900 hover:border-indigo-400 focus-visible:border-indigo-400 outline-none";
+card.innerHTML=`<i class="bi bi-window text-xl text-indigo-400"></i><span class="flex-1 min-w-0 break-words font-semibold"></span><i class="bi bi-arrow-right text-zinc-500"></i>`;
+card.querySelector("span").textContent=folder.replace(/([a-z])([A-Z])/g,"$1 $2").replace(/[-_]+/g," ").replace(/\b[a-z]/g,letter=>letter.toUpperCase());
+grid.append(card);
+});
+</script>
